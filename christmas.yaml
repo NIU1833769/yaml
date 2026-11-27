@@ -1,0 +1,319 @@
+blueprint:
+  name: Christmas Light Blink
+  description: |
+    # Christmas Light Blink
+    ### Version: `1.1.0`
+
+    Makes a light blink / flash through Christmas colors (red, green, warm white by default).
+    Adapted from the "Color Loop" blueprint.
+
+    Can be configured to either:
+
+    - Blink whenever the light is on.
+
+    - Blink only when both the light and a toggle switch are on.
+
+    ## READ THIS FIRST
+
+    **Blinking sends many commands to your light. These calls are logged in the
+    Home Assistant database unless excluded, so very fast blinking can bloat the
+    database (and wear out an SD card on a Raspberry Pi). Consider excluding the
+    light and the `call_service` event from the recorder, or increasing the
+    recorder `commit_interval`. See the original Color Loop blueprint docs for details.**
+
+    ### How the toggle works
+
+    - Toggle turned `ON` while the light is `ON`: blinking starts.
+
+    - Toggle turned `OFF` while the light is `ON`: blinking stops and the light stays on at the normal brightness.
+
+    - Light turned `ON` while the toggle is `ON`: blinking starts.
+
+    - Light turned `OFF`: blinking stops.
+
+    **If you don't want a separate toggle and want the light to _always_ blink
+    whenever it is on, select the same light entity as the toggle.**
+
+    ### Blink styles
+
+    - **Blink**: each color is shown, then the light dims to the "Off Brightness", then the next color is shown (classic blinking string lights).
+
+    - **Swap**: the light jumps instantly from color to color without dimming.
+
+    _Note: the light is never actually turned off while blinking (that would stop
+    the automation), it is dimmed to the "Off Brightness" instead. Use the lowest
+    value your bulb supports for the best effect._
+  domain: automation
+  input:
+    light:
+      name: Light
+      description: The Light entity or Light Group entity that should blink.
+      selector:
+        entity:
+          domain:
+            - light
+            - group
+          multiple: false
+    helper_toggle:
+      name: Blink Toggle
+      description: >-
+        An ON/OFF toggle (input_boolean) to enable/disable the blinking. Set
+        this to the same light entity as above to make the light ALWAYS blink
+        whenever it is on. (Light groups need a real toggle here.)
+      default:
+      selector:
+        entity:
+          domain:
+            - light
+            - input_boolean
+    blink_style:
+      name: Blink Style
+      description: >-
+        "Blink" dims the light between colors. "Swap" jumps straight from one
+        color to the next.
+      default: blink
+      selector:
+        select:
+          options:
+            - label: Blink (color, dim, color, dim...)
+              value: blink
+            - label: Swap (instantly change color)
+              value: swap
+    on_time:
+      name: On Time (seconds)
+      description: How long each color stays lit.
+      default: 0.8
+      selector:
+        number:
+          min: 0.2
+          max: 30
+          step: 0.1
+          unit_of_measurement: s
+          mode: box
+    off_time:
+      name: Off Time (seconds)
+      description: How long the light stays dimmed between colors (Blink style only).
+      default: 0.4
+      selector:
+        number:
+          min: 0.2
+          max: 30
+          step: 0.1
+          unit_of_measurement: s
+          mode: box
+    on_brightness:
+      name: On Brightness
+      description: Brightness of the light while a color is lit.
+      default: 100
+      selector:
+        number:
+          min: 1
+          max: 100
+          unit_of_measurement: '%'
+    off_brightness:
+      name: Off Brightness
+      description: >-
+        Brightness of the light during the "off" part of a blink (Blink style
+        only). Some bulbs switch completely OFF at very low brightness, which
+        ends the loop after the first blink. If that happens, raise this value.
+      default: 10
+      selector:
+        number:
+          min: 1
+          max: 50
+          unit_of_measurement: '%'
+    color_1:
+      name: Color 1 (Red)
+      description: Set to black to omit this color.
+      default:
+        - 255
+        - 0
+        - 0
+      selector:
+        color_rgb: {}
+    color_2:
+      name: Color 2 (Green)
+      description: Set to black to omit this color.
+      default:
+        - 0
+        - 255
+        - 0
+      selector:
+        color_rgb: {}
+    color_3:
+      name: Color 3 (Warm White)
+      description: Set to black to omit this color.
+      default:
+        - 255
+        - 180
+        - 90
+      selector:
+        color_rgb: {}
+    color_4:
+      name: Color 4
+      description: Set to black to omit this color.
+      default:
+        - 0
+        - 0
+        - 0
+      selector:
+        color_rgb: {}
+    color_5:
+      name: Color 5
+      description: Set to black to omit this color.
+      default:
+        - 0
+        - 0
+        - 0
+      selector:
+        color_rgb: {}
+    color_6:
+      name: Color 6
+      description: Set to black to omit this color.
+      default:
+        - 0
+        - 0
+        - 0
+      selector:
+        color_rgb: {}
+
+# If we trigger the blinking while it's running, restart the automation.
+mode: restart
+
+variables:
+  blink_light: !input 'light'
+  helper_toggle: !input 'helper_toggle'
+  # Since an entity must be provided for `helper_toggle`, this indicates
+  # whether a "separate" toggle is actually being used.
+  toggle_is_used: '{{ blink_light != helper_toggle }}'
+  blink_style: !input 'blink_style'
+  on_time: !input 'on_time'
+  off_time: !input 'off_time'
+  on_brightness: !input 'on_brightness'
+  off_brightness: !input 'off_brightness'
+  color_rgbs:
+    - !input 'color_1'
+    - !input 'color_2'
+    - !input 'color_3'
+    - !input 'color_4'
+    - !input 'color_5'
+    - !input 'color_6'
+  # Drop black (omitted) colors. Fall back to red/green if everything is black.
+  color_list_filtered: '{{ color_rgbs | reject("eq", [0, 0, 0]) | list }}'
+  color_list: >-
+    {{ color_list_filtered if color_list_filtered | length > 0
+       else [[255, 0, 0], [0, 255, 0]] }}
+  color_count: '{{ color_list | length }}'
+
+trigger:
+  - platform: state
+    entity_id:
+      - !input 'light'
+    from: "off"
+    to: "on"
+  - platform: state
+    entity_id:
+      - !input 'helper_toggle'
+    from: "off"
+    to: "on"
+  - platform: event
+    event_type: automation_reloaded
+
+condition:
+  - condition: and
+    conditions:
+      - condition: state
+        entity_id: !input 'helper_toggle'
+        state: "on"
+      - condition: state
+        entity_id: !input 'light'
+        state: "on"
+      # If the toggle is the same entity as the light, this stops the
+      # automation from starting twice in a row.
+      - '{{ toggle_is_used or trigger.id != "1" }}'
+      # Never start a new run while one is already running (e.g. when the
+      # light flickers off/on during a blink). Prevents restarting at color 1.
+      - '{{ this.attributes.current | int(0) == 0 }}'
+
+action:
+  - alias: Blink Loop
+    repeat:
+      while:
+        - condition: state
+          entity_id: !input 'light'
+          state: 'on'
+        - condition: state
+          entity_id: !input 'helper_toggle'
+          state: 'on'
+      sequence:
+        - variables:
+            # Pick the color for this iteration.
+            color: '{{ color_list[(repeat.index - 1) % color_count] }}'
+            # Only touch lights that are currently on (matters for groups),
+            # otherwise we would turn on lights that were switched off.
+            lights_currently_on: "{{
+              expand(blink_light)
+              | selectattr('domain', 'eq', 'light')
+              | selectattr('state', 'eq', 'on')
+              | map(attribute='entity_id')
+              | list
+            }}"
+
+        # Light the next color instantly.
+        - if:
+            - '{{ lights_currently_on | length > 0 }}'
+          then:
+            - service: light.turn_on
+              target:
+                entity_id: '{{ lights_currently_on }}'
+              data:
+                rgb_color: '{{ color }}'
+                brightness_pct: '{{ on_brightness }}'
+                transition: 0
+
+        - delay:
+            seconds: '{{ on_time }}'
+
+        # Blink style: dim the light before the next color.
+        - if:
+            - '{{ blink_style == "blink" }}'
+            - condition: state
+              entity_id: !input 'light'
+              state: 'on'
+            - condition: state
+              entity_id: !input 'helper_toggle'
+              state: 'on'
+          then:
+            - service: light.turn_on
+              target:
+                entity_id: >-
+                  {{ expand(blink_light)
+                     | selectattr('domain', 'eq', 'light')
+                     | selectattr('state', 'eq', 'on')
+                     | map(attribute='entity_id')
+                     | list }}
+              data:
+                brightness_pct: '{{ off_brightness }}'
+                transition: 0
+            - delay:
+                seconds: '{{ off_time }}'
+
+  # If the loop ended but the light is still on (toggle switched off), make
+  # sure we don't leave it stuck in the dimmed state.
+  - if:
+      - '{{ blink_style == "blink" }}'
+      - condition: state
+        entity_id: !input 'light'
+        state: 'on'
+    then:
+      - service: light.turn_on
+        target:
+          entity_id: >-
+            {{ expand(blink_light)
+               | selectattr('domain', 'eq', 'light')
+               | selectattr('state', 'eq', 'on')
+               | map(attribute='entity_id')
+               | list }}
+        data:
+          brightness_pct: '{{ on_brightness }}'
+          transition: 0
